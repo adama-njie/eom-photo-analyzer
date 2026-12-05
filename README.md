@@ -14,6 +14,42 @@ same browser and URL each time, and export to Excel regularly — clearing site
 data or switching browsers or devices loses the records. The local copy below and
 the online copy keep separate records; neither syncs to the other.
 
+## Reading photos automatically (optional)
+
+The app can send a result photo to Google Gemini and fill the form from it, so you
+check and correct values instead of typing every one. This is **off until you add a
+key**, and the app works fully without it.
+
+1. Get a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+2. In the app, click **Settings**, paste the key, then **Check key and list models**.
+   The app lists the models your key can actually use and picks a sensible default;
+   change it from the dropdown if you want.
+3. Open an entry with a photo and click **Read photo**.
+
+Fields it filled are **highlighted amber and are unconfirmed**. Editing a field clears
+its highlight. The existing review checks still apply, so an entry whose valid and
+invalid votes do not add up to ballots cast, or whose candidate votes do not sum to the
+valid total, cannot be marked reviewed — these catch many misreads automatically.
+
+**Transcription of handwriting is frequently wrong.** Treat every filled value as a
+suggestion to verify against the photo, never as a result. The **I compared this entry
+with the original photo** checkbox is cleared whenever anything changes, so each entry
+is confirmed by you before it can be exported.
+
+### What this sends, and where
+
+Only the photo you press **Read photo** on is sent, only at that moment, and only to
+`generativelanguage.googleapis.com`. Nothing else leaves your device: records, drafts,
+notes and polling-agent names are never transmitted. Your API key is kept in this
+browser profile and is sent only to Google.
+
+Both the local server and the hosted build set a Content Security Policy that permits
+connections to Google's API endpoint and nothing else, so the page cannot contact any
+other host even if its code were tampered with.
+
+Usage counts against your Google account's quota. Check your current free-tier limits at
+[ai.google.dev/gemini-api/docs/rate-limits](https://ai.google.dev/gemini-api/docs/rate-limits).
+
 ## Run it locally instead
 
 ### Windows: extract into your existing folder

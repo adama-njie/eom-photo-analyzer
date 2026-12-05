@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
-import { AlertTriangle, Download, FileImage, FolderOpen, ImagePlus, Inbox, Plus, Search, Trash2, ZoomIn } from "lucide-react";
+import { AlertTriangle, Download, FileImage, FolderOpen, ImagePlus, Inbox, Loader2, Plus, ScanText, Search, Settings2, Trash2, ZoomIn } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LiveStatus } from "@/components/live-status";
+import { VisionSettingsPanel } from "@/components/vision-settings";
 import { useConfirm } from "@/hooks/use-confirm";
 import {
-  applyChanges, blankStation, candidateRows, decodeRecords, downloadResults, emptyResults,
-  exportable, hasIdentity, id, possibleDuplicate, reviewIssues, storageKey, writeChanges,
+  applyChanges, blankStation, candidateRows, countFields, decodeRecords, downloadResults, emptyResults,
+  exportable, hasIdentity, id, possibleDuplicate, reviewIssues, storageKey, textFields, writeChanges,
 } from "@/lib/results-data";
+import { extractFromPhoto, loadSettings, saveSettings } from "@/lib/extract";
+import type { VisionSettings } from "@/lib/extract";
 import type { Candidate, Change, CountField, Results, ReviewStatus, Station, TextField } from "@/lib/results-data";
 
 const geography: [TextField, string][] = [["station", "Polling station"], ["centre", "Polling centre"], ["constituency", "Constituency"], ["region", "Region"], ["date", "Election date"]];
@@ -84,6 +87,10 @@ export function HomePage() {
   const [dirty, setDirty] = useState(false);
   const [compared, setCompared] = useState(false);
   const [unclear, setUnclear] = useState(false);
+  const [settings, setSettings] = useState<VisionSettings>(() => loadSettings(window.localStorage));
+  const [showSettings, setShowSettings] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [autofilled, setAutofilled] = useState<Set<string>>(new Set());
   const actionCount = useRef(0);
   const upload = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
@@ -135,6 +142,7 @@ export function HomePage() {
     setDirty(false);
     setCompared(false);
     setUnclear(row.status === "Flagged");
+    setAutofilled(new Set());
     setMessage("");
     requestAnimationFrame(() => stationInput.current?.focus());
   }
@@ -172,6 +180,7 @@ export function HomePage() {
   }
   function field(key: TextField | CountField, value: string) {
     setActive((previous) => previous ? { ...previous, [key]: value } : null);
+    setAutofilled((previous) => { if (!previous.has(key)) return previous; const next = new Set(previous); next.delete(key); return next; });
     setCompared(false);
     setDirty(true);
   }
@@ -212,6 +221,37 @@ export function HomePage() {
     if (ok) announce(saved ? "Entry deleted." : "Item removed.");
     requestAnimationFrame(() => newEntry.current?.focus());
   }
+  function changeSettings(next: VisionSettings) {
+    setSettings(next);
+    try { saveSettings(window.localStorage, next); } catch { setMessage("Settings couldn’t be saved in this browser."); }
+  }
+  async function readPhoto() {
+    if (!active || !photo || reading) return;
+    setReading(true);
+    setMessage("");
+    try {
+      const result = await extractFromPhoto(photo, settings);
+      const keys = [...textFields, ...countFields] as (TextField | CountField)[];
+      const filled = keys.filter((key) => Boolean(result[key]));
+      setActive((previous) => previous ? { ...previous, ...Object.fromEntries(filled.map((key) => [key, result[key] as string])) } : previous);
+      if (result.candidates.length) setCandidates(result.candidates.map((row) => ({ id: id(), stationId: active.id, name: row.name, votes: row.votes })));
+      setAutofilled(new Set<string>(filled));
+      setCompared(false);
+      setDirty(true);
+      const count = filled.length + result.candidates.length;
+      const text = count
+        ? `Read ${filled.length} field${filled.length === 1 ? "" : "s"} and ${result.candidates.length} candidate row${result.candidates.length === 1 ? "" : "s"} from the photo. Check every value against the photo before marking reviewed.`
+        : "Nothing could be read from this photo. Enter the counts by hand.";
+      setMessage(text);
+      announce(text);
+    } catch (failure) {
+      const text = failure instanceof Error ? failure.message : "The photo could not be read.";
+      setMessage(text);
+      announce(text);
+    } finally {
+      setReading(false);
+    }
+  }
   function exportFile() {
     if (!exportRows) return;
     try { downloadResults(data); setMessage("Excel download requested."); announce("Excel download requested."); }
@@ -236,7 +276,9 @@ export function HomePage() {
         <Button type="button" onClick={() => upload.current?.click()} className={buttonWrap}><ImagePlus aria-hidden="true" />Add photos</Button>
         <Button type="button" onClick={() => folder.current?.click()} variant="outline" className={buttonWrap}><FolderOpen aria-hidden="true" />Choose folder</Button>
         <Button ref={newEntry} type="button" onClick={() => void selectEntry(blankStation(id()))} variant="outline" className={buttonWrap}><Plus aria-hidden="true" />New entry</Button>
+        <Button type="button" onClick={() => setShowSettings((open) => !open)} variant="ghost" className={buttonWrap} aria-expanded={showSettings} aria-controls="vision-settings-panel"><Settings2 aria-hidden="true" />Settings</Button>
       </div>
+      {showSettings && <div id="vision-settings-panel"><VisionSettingsPanel settings={settings} onChange={changeSettings} /></div>}
       <p className="mb-4 text-xs text-muted-foreground"><strong className="text-foreground">Stored in this browser.</strong> Entries aren’t shared or synced across devices. Anyone using this browser profile can see them, and clearing browser data removes them. Photos stay open only for this session; keep the originals.</p>
       {stored.warning && <p role="alert" className="mb-4 flex items-start gap-2 rounded-md border bg-card p-3 text-sm"><AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{stored.warning}</p>}
       {message && <p className="mb-4 rounded-md border bg-card px-3 py-2 text-sm" data-feedback="action">{message}</p>}
@@ -261,7 +303,10 @@ export function HomePage() {
         <section aria-labelledby="evidence" className="min-w-0 rounded-xl border bg-muted/50">
           <h2 id="evidence" className={panelHeading}>Original photo</h2>
           <Evidence key={`${active?.id ?? "empty"}:${photoVersion}`} photo={photo} onDisplayed={setDisplayedPhoto} />
-          <div className="border-t px-4 py-3"><Button type="button" className={buttonWrap} variant="outline" onClick={() => (active ? attach : upload).current?.click()}><FileImage aria-hidden="true" />{active ? (photo ? "Replace photo" : "Attach photo") : "Choose a photo"}</Button></div>
+          <div className="flex flex-wrap gap-2 border-t px-4 py-3">
+            <Button type="button" className={buttonWrap} variant="outline" onClick={() => (active ? attach : upload).current?.click()}><FileImage aria-hidden="true" />{active ? (photo ? "Replace photo" : "Attach photo") : "Choose a photo"}</Button>
+            {settings.apiKey.trim() && settings.model.trim() && <Button type="button" className={buttonWrap} disabled={!photo || reading} onClick={() => void readPhoto()}>{reading ? <Loader2 aria-hidden="true" className="animate-spin" /> : <ScanText aria-hidden="true" />}{reading ? "Reading photo…" : "Read photo"}</Button>}
+          </div>
         </section>
         <section aria-labelledby="entry" className="min-w-0 rounded-xl border bg-card">
           <h2 id="entry" className={`${panelHeading} flex flex-wrap items-center gap-2`}>Station entry {status && <span className={`rounded-sm px-2 py-0.5 text-xs font-medium ${tones[status]}`}>{status}</span>}</h2>
@@ -269,11 +314,11 @@ export function HomePage() {
             <form className="space-y-4 p-4 sm:p-5" onSubmit={save}>
               <fieldset className="grid min-w-0 gap-2.5 min-[380px]:grid-cols-2">
                 <legend className="mb-2 text-sm font-semibold">Station details</legend>
-                {geography.map(([key, label]) => <label key={key} className="grid min-w-0 gap-1 text-sm font-medium">{label}<Input ref={key === "station" ? stationInput : undefined} className="h-auto min-h-9" type={key === "date" ? "date" : "text"} aria-describedby={described} value={active[key]} onChange={(event) => field(key, event.target.value)} /></label>)}
+                {geography.map(([key, label]) => <label key={key} className="grid min-w-0 gap-1 text-sm font-medium">{label}<Input ref={key === "station" ? stationInput : undefined} className={`h-auto min-h-9${autofilled.has(key) ? " border-amber-500 bg-amber-50 dark:bg-amber-950/40" : ""}`} type={key === "date" ? "date" : "text"} aria-describedby={described} value={active[key]} onChange={(event) => field(key, event.target.value)} /></label>)}
               </fieldset>
               <fieldset className="grid min-w-0 gap-2.5 border-t pt-2 min-[380px]:grid-cols-2">
                 <legend className="pr-2 text-sm font-semibold">Reported counts</legend>
-                {counts.map(([key, label]) => <label key={key} className="grid min-w-0 gap-1 text-sm font-medium">{label}<Input inputMode={key === "turnout" ? "decimal" : "numeric"} className="h-auto min-h-9" aria-describedby={described} value={active[key]} onChange={(event) => field(key, event.target.value)} /></label>)}
+                {counts.map(([key, label]) => <label key={key} className="grid min-w-0 gap-1 text-sm font-medium">{label}<Input inputMode={key === "turnout" ? "decimal" : "numeric"} className={`h-auto min-h-9${autofilled.has(key) ? " border-amber-500 bg-amber-50 dark:bg-amber-950/40" : ""}`} aria-describedby={described} value={active[key]} onChange={(event) => field(key, event.target.value)} /></label>)}
               </fieldset>
               <fieldset className="min-w-0 space-y-2 border-t pt-2">
                 <legend className="pr-2 text-sm font-semibold">Candidate votes</legend>
@@ -290,6 +335,7 @@ export function HomePage() {
                 <label className="grid gap-1 text-sm font-medium">Review notes<textarea className="min-h-16 w-full rounded-md border border-control-border bg-transparent p-2 focus-visible:outline-2 focus-visible:outline-offset-2" value={active.notes} onChange={(event) => field("notes", event.target.value)} /></label>
               </fieldset>
               <div id={described} className="space-y-2 rounded-md border bg-muted/50 p-3 text-sm">
+                {autofilled.size > 0 && <p className="font-medium">Highlighted fields were read from the photo by Gemini and are unconfirmed. Check each one against the photo; editing a field clears its highlight.</p>}
                 {!canSave && <p>Add a photo or enter a polling station to save.</p>}
                 {!hasIdentity(active) && <p>Review requires a station, constituency, region and date.</p>}
                 {!photo && <p>Attach the original photo before marking reviewed.</p>}

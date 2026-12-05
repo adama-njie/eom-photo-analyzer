@@ -5,3 +5,11 @@ dist/
 .env
 .env.*
 .vite/
+
+# Real result photos must never be committed
+photos/
+*.jpg
+*.jpeg
+*.png
+*.webp
+!src/**/*.svg
